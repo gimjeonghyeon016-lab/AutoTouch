@@ -2,7 +2,6 @@ package com.custom.autotouch
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.Context
 import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +10,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import org.mozilla.javascript.Function
+import org.mozilla.javascript.RhinoException
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
 import java.io.File
@@ -19,6 +19,8 @@ class AutoTouchService : AccessibilityService() {
 
     companion object {
         var instance: AutoTouchService? = null
+        var lastErrorLog: String = "오류 없음"
+        var onErrorCallback: ((String) -> Unit)? = null
     }
 
     val handler = Handler(Looper.getMainLooper())
@@ -34,7 +36,15 @@ class AutoTouchService : AccessibilityService() {
             val jsCode = if (file.exists()) file.readText() else MainActivity.DEFAULT_JS_CODE
             runJsEngine(jsCode)
         } catch (t: Throwable) {
-            Toast.makeText(this, "초기화 오류: ${t.message}", Toast.LENGTH_LONG).show()
+            reportError("초기화 오류: ${t.stackTraceToString()}")
+        }
+    }
+
+    private fun reportError(msg: String) {
+        lastErrorLog = msg
+        handler.post {
+            onErrorCallback?.invoke(msg)
+            Toast.makeText(this, msg.take(150), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -63,9 +73,14 @@ class AutoTouchService : AccessibilityService() {
 
                 rhino.evaluateString(scope, code, "AutoTouchScript", 1, null)
                 jsScope = scope
+                lastErrorLog = "✅ 정상 실행됨 (오류 없음)"
+                onErrorCallback?.invoke(lastErrorLog)
                 callJsFunction("onStart")
+            } catch (re: RhinoException) {
+                val detail = "JS 문법/실행 오류 (줄 ${re.lineNumber()}):\n${re.details()}\n소스: ${re.lineSource()}"
+                reportError(detail)
             } catch (t: Throwable) {
-                Toast.makeText(this, "JS 오류: ${t.message}", Toast.LENGTH_LONG).show()
+                reportError("시스템 오류:\n${t.javaClass.name}: ${t.message}")
             } finally {
                 if (rhino != null) {
                     try { org.mozilla.javascript.Context.exit() } catch (_: Throwable) {}
@@ -84,7 +99,10 @@ class AutoTouchService : AccessibilityService() {
                 rhino.optimizationLevel = -1
                 fn.call(rhino, scope, scope, emptyArray())
             }
-        } catch (_: Throwable) {
+        } catch (re: RhinoException) {
+            reportError("함수[$funcName] 오류 (줄 ${re.lineNumber()}):\n${re.details()}")
+        } catch (t: Throwable) {
+            reportError("함수[$funcName] 시스템 오류:\n${t.message}")
         } finally {
             if (rhino != null) {
                 try { org.mozilla.javascript.Context.exit() } catch (_: Throwable) {}
