@@ -13,6 +13,7 @@ import android.widget.Toast
 import org.mozilla.javascript.Function
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
+import java.io.File
 
 class AutoTouchService : AccessibilityService() {
 
@@ -27,19 +28,23 @@ class AutoTouchService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val prefs = getSharedPreferences("AutoTouchPrefs", Context.MODE_PRIVATE)
-        val jsCode = prefs.getString("user_js_code", MainActivity.DEFAULT_JS_CODE)
-            ?: MainActivity.DEFAULT_JS_CODE
-        runJsEngine(jsCode)
+        try {
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            val file = File(filesDir, "user_script.js")
+            val jsCode = if (file.exists()) file.readText() else MainActivity.DEFAULT_JS_CODE
+            runJsEngine(jsCode)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "초기화 오류: ${t.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     fun runJsEngine(code: String) {
         handler.post {
+            var rhino: org.mozilla.javascript.Context? = null
             try {
                 callJsFunction("onCleanup")
 
-                val rhino = org.mozilla.javascript.Context.enter()
+                rhino = org.mozilla.javascript.Context.enter()
                 rhino.optimizationLevel = -1
                 val scope = rhino.initStandardObjects()
 
@@ -59,28 +64,31 @@ class AutoTouchService : AccessibilityService() {
                 rhino.evaluateString(scope, code, "AutoTouchScript", 1, null)
                 jsScope = scope
                 callJsFunction("onStart")
-            } catch (e: Exception) {
-                Toast.makeText(this, "JS 실행 오류: ${e.message}", Toast.LENGTH_LONG).show()
+            } catch (t: Throwable) {
+                Toast.makeText(this, "JS 오류: ${t.message}", Toast.LENGTH_LONG).show()
             } finally {
-                org.mozilla.javascript.Context.exit()
+                if (rhino != null) {
+                    try { org.mozilla.javascript.Context.exit() } catch (_: Throwable) {}
+                }
             }
         }
     }
 
     fun callJsFunction(funcName: String) {
+        var rhino: org.mozilla.javascript.Context? = null
         try {
             val scope = jsScope ?: return
             val fn = scope.get(funcName, scope)
             if (fn is Function) {
-                val rhino = org.mozilla.javascript.Context.enter()
+                rhino = org.mozilla.javascript.Context.enter()
                 rhino.optimizationLevel = -1
-                try {
-                    fn.call(rhino, scope, scope, emptyArray())
-                } finally {
-                    org.mozilla.javascript.Context.exit()
-                }
+                fn.call(rhino, scope, scope, emptyArray())
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+        } finally {
+            if (rhino != null) {
+                try { org.mozilla.javascript.Context.exit() } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -93,10 +101,7 @@ class AutoTouchService : AccessibilityService() {
     }
 
     fun removeOverlayView(view: View) {
-        try {
-            windowManager.removeView(view)
-        } catch (_: Exception) {
-        }
+        try { windowManager.removeView(view) } catch (_: Throwable) {}
     }
 
     fun performTouch(x: Float, y: Float, durationMs: Long) {
@@ -106,13 +111,12 @@ class AutoTouchService : AccessibilityService() {
     }
 
     fun saveData(key: String, value: String) {
-        getSharedPreferences("AutoTouchPrefs", Context.MODE_PRIVATE)
-            .edit().putString(key, value).apply()
+        File(filesDir, "data_$key.txt").writeText(value)
     }
 
     fun loadData(key: String, def: String): String {
-        return getSharedPreferences("AutoTouchPrefs", Context.MODE_PRIVATE)
-            .getString(key, def) ?: def
+        val f = File(filesDir, "data_$key.txt")
+        return if (f.exists()) f.readText() else def
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
