@@ -1,5 +1,6 @@
 package com.custom.autotouch
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -19,7 +21,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs = getSharedPreferences("AutoTouchPrefs", Context.MODE_PRIVATE)
+
+        val scriptFile = File(filesDir, "user_script.js")
 
         val scroll = ScrollView(this)
         val layout = LinearLayout(this).apply {
@@ -28,7 +31,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "AutoTouch JS 스크립트 엔진 (빌드 불필요)"
+            text = "AutoTouch JS 스크립트 엔진 v2.2"
             textSize = 20f
             setPadding(0, 0, 0, 20)
         }
@@ -52,36 +55,55 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val btnPasteApply = Button(this).apply {
+            text = "📋 클립보드에 복사한 JS 코드 바로 적용 (추천)"
+            setBackgroundColor(0xFF2563EB.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clipText = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                if (!clipText.isNullOrBlank()) {
+                    scriptFile.writeText(clipText)
+                    codeEditor.setText(clipText.take(2000))
+                    AutoTouchService.instance?.runJsEngine(clipText)
+                    Toast.makeText(this@MainActivity, "클립보드 코드 적용 완료!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "클립보드가 비어 있습니다.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         val label = TextView(this).apply {
-            text = "앱 전체 로직 JS 코드 - 수정 후 저장하면 즉시 적용"
+            text = "\n[직접 코드 편집기 (짧은 코드 수정용)]"
             textSize = 13f
-            setPadding(0, 24, 0, 8)
+            setPadding(0, 16, 0, 8)
         }
 
         codeEditor = EditText(this).apply {
-            minLines = 18
+            minLines = 12
             textSize = 12f
             setBackgroundColor(0xFF1A1C23.toInt())
             setTextColor(0xFFE2E8F0.toInt())
             setPadding(20, 20, 20, 20)
-            setText(prefs.getString("user_js_code", DEFAULT_JS_CODE))
+            val current = if (scriptFile.exists()) scriptFile.readText() else DEFAULT_JS_CODE
+            setText(current.take(3000))
         }
 
         val btnApply = Button(this).apply {
-            text = "3. JS 코드 저장 및 즉시 실행"
+            text = "3. 에디터 코드 저장 및 실행"
             setOnClickListener {
                 val code = codeEditor.text.toString()
-                prefs.edit().putString("user_js_code", code).apply()
+                scriptFile.writeText(code)
                 AutoTouchService.instance?.runJsEngine(code)
-                Toast.makeText(this@MainActivity, "새 코드가 즉시 적용되었습니다!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "저장 및 실행 완료!", Toast.LENGTH_SHORT).show()
             }
         }
 
         val btnReset = Button(this).apply {
             text = "기본 코드로 초기화"
             setOnClickListener {
+                scriptFile.writeText(DEFAULT_JS_CODE)
                 codeEditor.setText(DEFAULT_JS_CODE)
-                prefs.edit().putString("user_js_code", DEFAULT_JS_CODE).apply()
                 AutoTouchService.instance?.runJsEngine(DEFAULT_JS_CODE)
                 Toast.makeText(this@MainActivity, "초기화 완료", Toast.LENGTH_SHORT).show()
             }
@@ -90,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(title)
         layout.addView(btnOverlay)
         layout.addView(btnAccess)
+        layout.addView(btnPasteApply)
         layout.addView(label)
         layout.addView(codeEditor)
         layout.addView(btnApply)
@@ -126,6 +149,14 @@ function onStart() {
     var btnMove = new Button(service);
     btnMove.setText("✥ 이동");
 
+    var btnClose = new Button(service);
+    btnClose.setText("✕");
+    btnClose.setOnClickListener(new Packages.android.view.View.OnClickListener({
+        onClick: function(v) {
+            onCleanup();
+        }
+    }));
+
     var params = new WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -157,6 +188,7 @@ function onStart() {
 
     floatingBar.addView(btnRun);
     floatingBar.addView(btnMove);
+    floatingBar.addView(btnClose);
     service.addOverlayView(floatingBar, params);
 }
 
