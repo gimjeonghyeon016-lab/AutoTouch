@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -36,7 +37,7 @@ class AutoTouchService : AccessibilityService() {
             val jsCode = if (file.exists()) file.readText() else MainActivity.DEFAULT_JS_CODE
             runJsEngine(jsCode)
         } catch (t: Throwable) {
-            reportError("초기화 오류: ${t.stackTraceToString()}")
+            reportError("초기화 오류: ${t.message}")
         }
     }
 
@@ -90,23 +91,47 @@ class AutoTouchService : AccessibilityService() {
     }
 
     fun callJsFunction(funcName: String) {
+        invokeJsCallback(jsScope?.get(funcName, jsScope) as? Function, emptyArray())
+    }
+
+    private fun invokeJsCallback(fn: Function?, args: Array<Any?>): Any? {
+        if (fn == null) return null
+        val scope = jsScope ?: return null
         var rhino: org.mozilla.javascript.Context? = null
-        try {
-            val scope = jsScope ?: return
-            val fn = scope.get(funcName, scope)
-            if (fn is Function) {
-                rhino = org.mozilla.javascript.Context.enter()
-                rhino.optimizationLevel = -1
-                fn.call(rhino, scope, scope, emptyArray())
-            }
+        return try {
+            rhino = org.mozilla.javascript.Context.enter()
+            rhino.optimizationLevel = -1
+            fn.call(rhino, scope, scope, args)
         } catch (re: RhinoException) {
-            reportError("함수[$funcName] 오류 (줄 ${re.lineNumber()}):\n${re.details()}")
+            reportError("콜백 오류 (줄 ${re.lineNumber()}):\n${re.details()}")
+            null
         } catch (t: Throwable) {
-            reportError("함수[$funcName] 시스템 오류:\n${t.message}")
+            reportError("콜백 시스템 오류:\n${t.message}")
+            null
         } finally {
             if (rhino != null) {
                 try { org.mozilla.javascript.Context.exit() } catch (_: Throwable) {}
             }
+        }
+    }
+
+    // 동적 클래스 생성(JavaAdapter) 없이 안드로이드 14/15/16에서 안전하게 작동하는 리스너 생성기
+    fun createClickListener(fn: Function): View.OnClickListener {
+        return View.OnClickListener { v ->
+            invokeJsCallback(fn, arrayOf(v))
+        }
+    }
+
+    fun createTouchListener(fn: Function): View.OnTouchListener {
+        return View.OnTouchListener { v, event ->
+            val res = invokeJsCallback(fn, arrayOf(v, event))
+            res as? Boolean ?: false
+        }
+    }
+
+    fun createRunnable(fn: Function): Runnable {
+        return Runnable {
+            invokeJsCallback(fn, emptyArray())
         }
     }
 
