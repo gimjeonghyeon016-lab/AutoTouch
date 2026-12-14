@@ -1,28 +1,55 @@
 package com.custom.autotouch
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var codeEditor: EditText
+    private lateinit var scriptFile: File
+
+    // 안드로이드 시스템 파일 선택기 (.txt, .js 원본 무손실 로드)
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri: Uri? = result.data?.data
+            if (uri != null) {
+                try {
+                    val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }
+                    if (!content.isNullOrBlank()) {
+                        scriptFile.writeText(content, Charsets.UTF_8)
+                        codeEditor.setText(content.take(1500))
+                        AutoTouchService.instance?.runJsEngine(content)
+                        Toast.makeText(this, "파일 적용 완료! (${content.length}자)", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "파일 읽기 오류: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val scriptFile = File(filesDir, "user_script.js")
+        scriptFile = File(filesDir, "user_script.js")
 
         val scroll = ScrollView(this)
         val layout = LinearLayout(this).apply {
@@ -31,7 +58,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "AutoTouch JS 스크립트 엔진 v2.2"
+            text = "AutoTouch JS 스크립트 엔진 v2.3"
             textSize = 20f
             setPadding(0, 0, 0, 20)
         }
@@ -55,18 +82,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // 가장 확실한 무손실 적용 버튼 (.txt / .js 파일 직접 선택)
+        val btnLoadFile = Button(this).apply {
+            text = "📂 .txt / .js 파일 선택해서 바로 적용 (무손실 추천)"
+            setBackgroundColor(0xFF10B981.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                filePickerLauncher.launch(intent)
+            }
+        }
+
         val btnPasteApply = Button(this).apply {
-            text = "📋 클립보드에 복사한 JS 코드 바로 적용 (추천)"
+            text = "📋 클립보드 코드 바로 적용 (짧은 코드용)"
             setBackgroundColor(0xFF2563EB.toInt())
             setTextColor(0xFFFFFFFF.toInt())
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clipText = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()
                 if (!clipText.isNullOrBlank()) {
-                    scriptFile.writeText(clipText)
-                    codeEditor.setText(clipText.take(2000))
+                    scriptFile.writeText(clipText, Charsets.UTF_8)
+                    codeEditor.setText(clipText.take(1500))
                     AutoTouchService.instance?.runJsEngine(clipText)
-                    Toast.makeText(this@MainActivity, "클립보드 코드 적용 완료!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "클립보드 적용 완료! (${clipText.length}자)", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this@MainActivity, "클립보드가 비어 있습니다.", Toast.LENGTH_SHORT).show()
                 }
@@ -74,26 +115,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         val label = TextView(this).apply {
-            text = "\n[직접 코드 편집기 (짧은 코드 수정용)]"
+            text = "\n[직접 코드 편집기 (줄바꿈 유지 적용)]"
             textSize = 13f
             setPadding(0, 16, 0, 8)
         }
 
+        // 줄바꿈(\n) 손실 방지를 위해 TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_MULTI_LINE 명시
         codeEditor = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = false
+            setHorizontallyScrolling(true)
             minLines = 12
             textSize = 12f
             setBackgroundColor(0xFF1A1C23.toInt())
             setTextColor(0xFFE2E8F0.toInt())
             setPadding(20, 20, 20, 20)
-            val current = if (scriptFile.exists()) scriptFile.readText() else DEFAULT_JS_CODE
-            setText(current.take(3000))
+            val current = if (scriptFile.exists()) scriptFile.readText(Charsets.UTF_8) else DEFAULT_JS_CODE
+            setText(current.take(2000))
         }
 
         val btnApply = Button(this).apply {
             text = "3. 에디터 코드 저장 및 실행"
             setOnClickListener {
                 val code = codeEditor.text.toString()
-                scriptFile.writeText(code)
+                scriptFile.writeText(code, Charsets.UTF_8)
                 AutoTouchService.instance?.runJsEngine(code)
                 Toast.makeText(this@MainActivity, "저장 및 실행 완료!", Toast.LENGTH_SHORT).show()
             }
@@ -102,7 +147,7 @@ class MainActivity : AppCompatActivity() {
         val btnReset = Button(this).apply {
             text = "기본 코드로 초기화"
             setOnClickListener {
-                scriptFile.writeText(DEFAULT_JS_CODE)
+                scriptFile.writeText(DEFAULT_JS_CODE, Charsets.UTF_8)
                 codeEditor.setText(DEFAULT_JS_CODE)
                 AutoTouchService.instance?.runJsEngine(DEFAULT_JS_CODE)
                 Toast.makeText(this@MainActivity, "초기화 완료", Toast.LENGTH_SHORT).show()
@@ -112,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(title)
         layout.addView(btnOverlay)
         layout.addView(btnAccess)
+        layout.addView(btnLoadFile)
         layout.addView(btnPasteApply)
         layout.addView(label)
         layout.addView(codeEditor)
