@@ -53,10 +53,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val label = TextView(this).apply {
-            text = "
-[앱 전체 로직 JS 코드 - 수정 후 저장하면 즉시 적용]"
+            text = "앱 전체 로직 JS 코드 - 수정 후 저장하면 즉시 적용"
             textSize = 13f
-            setPadding(0, 16, 0, 8)
+            setPadding(0, 24, 0, 8)
         }
 
         codeEditor = EditText(this).apply {
